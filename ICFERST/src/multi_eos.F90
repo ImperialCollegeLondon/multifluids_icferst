@@ -1784,7 +1784,8 @@ contains
       type(scalar_field), pointer :: component, sfield, solid_concentration, porosity_total_field
       type(tensor_field), pointer :: diffusivity, tfield, den, saturation
       integer :: icomp, iphase, idim, stat, ele
-      integer :: iloc, mat_inod, cv_inod, ele_nod, t_ele_nod
+      integer :: iloc, mat_inod, cv_inod, ele_nod, t_ele_nod, diff_inod, diff_nloc
+      integer, dimension(:), pointer :: diff_nodes
       logical, parameter :: harmonic_average=.false.
       logical :: wiener_conductivity, have_porosity_total = .false.
       logical, save :: have_been_read = .false.
@@ -1802,22 +1803,25 @@ contains
             component => extract_scalar_field( state(Mdims%nphase+icomp), 'ComponentMassFractionPhase' // int2str(iphase) )
             diffusivity => extract_tensor_field( state(Mdims%nphase+icomp), 'ComponentMassFractionPhase' // int2str(iphase) // 'Diffusivity', stat )
             if ( stat == 0 ) then
+              diff_nloc = diffusivity_nloc( diffusivity )
               do ele = 1, Mdims%totele
+                diff_nodes => ele_nodes( diffusivity, ele )
                 do iloc = 1, Mdims%mat_nloc
                   mat_inod = ndgln%mat( (ele-1)*Mdims%mat_nloc + iloc )
                   cv_inod = ndgln%cv( (ele-1)*Mdims%mat_nloc + iloc )
+                  diff_inod = diff_nodes( min(iloc, diff_nloc) )
                   if ( .not.harmonic_average ) then
                     do idim = 1, Mdims%ndim
                       ScalarAdvectionField_Diffusion( mat_inod, idim, idim, iphase ) = &
                       ScalarAdvectionField_Diffusion( mat_inod, idim, idim, iphase ) + &
-                      node_val( component, cv_inod ) * node_val( diffusivity, idim, idim, mat_inod )
+                      node_val( component, cv_inod ) * node_val( diffusivity, idim, idim, diff_inod )
                     end do
                   else
                     do idim = 1, Mdims%ndim
-                      if (  node_val( diffusivity, idim, idim, mat_inod ) > 0.0 ) then
+                      if (  node_val( diffusivity, idim, idim, diff_inod ) > 0.0 ) then
                         ScalarAdvectionField_Diffusion( mat_inod, idim, idim, iphase ) = &
                         ScalarAdvectionField_Diffusion( mat_inod, idim, idim, iphase ) + &
-                        node_val( component, cv_inod ) / node_val( diffusivity, idim, idim, mat_inod )
+                        node_val( component, cv_inod ) / node_val( diffusivity, idim, idim, diff_inod )
                       end if
                     end do
                   end if
@@ -1852,6 +1856,7 @@ contains
               !Check if the field is defined for that phase, if the property is defined but not the field then ignore the property
               diffusivity => extract_tensor_field( state(iphase), trim(TracerName)//'Diffusivity', stat )
               if (stat /= 0) cycle!If no field defined then cycle
+              diff_nloc = diffusivity_nloc( diffusivity )
 
               do ele = 1, Mdims%totele
                 ele_nod = min(size(sfield%val), ele)
@@ -1860,13 +1865,15 @@ contains
                 else
                   applied_porosity = sfield%val(ele_nod)
                 endif
+                diff_nodes => ele_nodes( diffusivity, ele )
                 do iloc = 1, Mdims%mat_nloc
                   mat_inod = ndgln%mat( (ele-1)*Mdims%mat_nloc + iloc )
                   cv_inod = ndgln%cv((ele-1)*Mdims%cv_nloc+iloc)
+                  diff_inod = diff_nodes( min(iloc, diff_nloc) )
                   do idim = 1, Mdims%ndim
                     ScalarAdvectionField_Diffusion( mat_inod, idim, idim, iphase ) =    &
                     ScalarAdvectionField_Diffusion( mat_inod, idim, idim, iphase ) +    &
-                    (applied_porosity*den%val(1, 1, cv_inod)**expo * node_val( diffusivity, idim, idim, mat_inod ))
+                    (applied_porosity*den%val(1, 1, cv_inod)**expo * node_val( diffusivity, idim, idim, diff_inod ))
                   enddo
                 end do
               end do
@@ -1897,6 +1904,7 @@ contains
               do iphase = 1, Mdims%nphase
                 diffusivity => extract_tensor_field( state(iphase), 'TemperatureDiffusivity', stat )
                 if (stat /= 0) cycle!If no field defined then cycle
+                diff_nloc = diffusivity_nloc( diffusivity )
                 tfield => extract_tensor_field( state(1), 'porous_thermal_conductivity', stat )
                 do ele = 1, Mdims%totele
                   ele_nod = min(size(porosity_total_field%val), ele)
@@ -1906,9 +1914,11 @@ contains
                   else
                     applied_porosity = porosity_total_field%val(ele_nod)
                   endif
+                  diff_nodes => ele_nodes( diffusivity, ele )
                   do iloc = 1, Mdims%mat_nloc
                     mat_inod = ndgln%mat( (ele-1)*Mdims%mat_nloc + iloc )
                     cv_inod = ndgln%cv((ele-1)*Mdims%cv_nloc+iloc)
+                    diff_inod = diff_nodes( min(iloc, diff_nloc) )
 
                     if (wiener_conductivity) then
                       do idim = 1, Mdims%ndim
@@ -1916,7 +1926,7 @@ contains
                         ! only applied to aquifer
                         if (is_thermal_conductivity_wet .and. applied_porosity < 1.0 ) then
                           dry_thermal_conductivity = (tfield%val(idim, idim, t_ele_nod) - &
-                            node_val(diffusivity, idim, idim, mat_inod) * applied_porosity) / &
+                            node_val(diffusivity, idim, idim, diff_inod) * applied_porosity) / &
                             (1.0 - applied_porosity)
                         else
                           dry_thermal_conductivity = tfield%val(idim, idim, t_ele_nod)
@@ -1925,7 +1935,7 @@ contains
                         ! Use Wiener approach (required for wet inputs, optional for dry)
                         ScalarAdvectionField_Diffusion( mat_inod, idim, idim, iphase ) = &
                         ScalarAdvectionField_Diffusion( mat_inod, idim, idim, iphase )+ saturation%val(1, iphase, cv_inod) * &
-                        (applied_porosity * node_val( diffusivity, idim, idim, mat_inod ) &
+                        (applied_porosity * node_val( diffusivity, idim, idim, diff_inod ) &
                         +(1.0-applied_porosity)* dry_thermal_conductivity)
                       end do
                     else
@@ -1935,8 +1945,8 @@ contains
                         ScalarAdvectionField_Diffusion( mat_inod, idim, idim, iphase ) = &
                         ScalarAdvectionField_Diffusion( mat_inod, idim, idim, iphase )+ saturation%val(1, iphase, cv_inod) * &
                         (tfield%val(idim, idim, t_ele_nod)+3*tfield%val(idim, idim, t_ele_nod)* &
-                        (node_val( diffusivity, idim, idim, mat_inod ) - tfield%val(idim, idim, t_ele_nod))*applied_porosity/ &
-                        (3*tfield%val(idim, idim, t_ele_nod)+(node_val( diffusivity, idim, idim, mat_inod )-tfield%val(idim, idim, t_ele_nod))* &
+                        (node_val( diffusivity, idim, idim, diff_inod ) - tfield%val(idim, idim, t_ele_nod))*applied_porosity/ &
+                        (3*tfield%val(idim, idim, t_ele_nod)+(node_val( diffusivity, idim, idim, diff_inod )-tfield%val(idim, idim, t_ele_nod))* &
                         (1-applied_porosity)))
                         ! When using H-S, it's easy to get somthing divide by 0 when rock and water conductivity are
                         ! both too close to 0. This will result in NaN for conductivity and ruins equation assemble.
@@ -1956,6 +1966,7 @@ contains
               do iphase = 1, Mdims%nphase
                 diffusivity => extract_tensor_field( state(iphase), 'TemperatureDiffusivity', stat )
                 if (stat /= 0) cycle!If no field defined then cycle
+                diff_nloc = diffusivity_nloc( diffusivity )
                 tfield => extract_tensor_field( state(1), 'porous_thermal_conductivity', stat )
                 do ele = 1, Mdims%totele
                   ele_nod = min(size(sfield%val), ele)
@@ -1966,9 +1977,11 @@ contains
                   else
                     applied_porosity = sfield%val(ele_nod)
                   endif
+                  diff_nodes => ele_nodes( diffusivity, ele )
                   do iloc = 1, Mdims%mat_nloc
                     mat_inod = ndgln%mat( (ele-1)*Mdims%mat_nloc + iloc )
                     cv_inod = ndgln%cv((ele-1)*Mdims%cv_nloc+iloc)
+                    diff_inod = diff_nodes( min(iloc, diff_nloc) )
 
                     if (wiener_conductivity) then
                       do idim = 1, Mdims%ndim
@@ -1976,7 +1989,7 @@ contains
                         ! only applied to aquifer
                         if (is_thermal_conductivity_wet .and. applied_porosity < 1.0) then
                           dry_thermal_conductivity = (tfield%val(idim, idim, t_ele_nod) - &
-                            node_val(diffusivity, idim, idim, mat_inod) * applied_porosity) / &
+                            node_val(diffusivity, idim, idim, diff_inod) * applied_porosity) / &
                             (1.0 - applied_porosity)
                         else
                           dry_thermal_conductivity = tfield%val(idim, idim, t_ele_nod)
@@ -1985,7 +1998,7 @@ contains
                         ! Use Wiener approach (required for wet inputs, optional for dry)
                         ScalarAdvectionField_Diffusion( mat_inod, idim, idim, iphase ) = &
                         ScalarAdvectionField_Diffusion( mat_inod, idim, idim, iphase )+ saturation%val(1, iphase, cv_inod) * &
-                        (applied_porosity * node_val( diffusivity, idim, idim, mat_inod ) &
+                        (applied_porosity * node_val( diffusivity, idim, idim, diff_inod ) &
                         +(1.0-applied_porosity)* dry_thermal_conductivity)
                       end do
                     else
@@ -1995,8 +2008,8 @@ contains
                         ScalarAdvectionField_Diffusion( mat_inod, idim, idim, iphase ) = &
                         ScalarAdvectionField_Diffusion( mat_inod, idim, idim, iphase )+ saturation%val(1, iphase, cv_inod) * &
                         (tfield%val(idim, idim, t_ele_nod)+3*tfield%val(idim, idim, t_ele_nod)* &
-                        (node_val( diffusivity, idim, idim, mat_inod ) - tfield%val(idim, idim, t_ele_nod))*applied_porosity/ &
-                        (3*tfield%val(idim, idim, t_ele_nod)+(node_val( diffusivity, idim, idim, mat_inod )-tfield%val(idim, idim, t_ele_nod))* &
+                        (node_val( diffusivity, idim, idim, diff_inod ) - tfield%val(idim, idim, t_ele_nod))*applied_porosity/ &
+                        (3*tfield%val(idim, idim, t_ele_nod)+(node_val( diffusivity, idim, idim, diff_inod )-tfield%val(idim, idim, t_ele_nod))* &
                         (1-applied_porosity)))
                         ! When using H-S, it's easy to get somthing divide by 0 when rock and water conductivity are
                         ! both too close to 0. This will result in NaN for conductivity and ruins equation assemble.
@@ -2022,16 +2035,19 @@ contains
               diffusivity => extract_tensor_field( state(iphase), 'TemperatureDiffusivity', stat )
             endif
             if (stat /= 0) cycle!If no field defined then cycle
+            diff_nloc = diffusivity_nloc( diffusivity )
             do ele = 1, Mdims%totele
               !                     ele_nod = min(size(sfield%val), ele)
               !t_ele_nod = min(size(tfield%val, 3), ele)
+              diff_nodes => ele_nodes( diffusivity, ele )
               do iloc = 1, Mdims%mat_nloc
                 mat_inod = ndgln%mat( (ele-1)*Mdims%mat_nloc + iloc )
                 cv_inod = ndgln%cv((ele-1)*Mdims%cv_nloc+iloc)
+                diff_inod = diff_nodes( min(iloc, diff_nloc) )
                 do idim = 1, Mdims%ndim
                   ScalarAdvectionField_Diffusion( mat_inod, idim, idim, iphase ) = &
                   ScalarAdvectionField_Diffusion( mat_inod, idim, idim, iphase )+&
-                  node_val( diffusivity, idim, idim, mat_inod )
+                  node_val( diffusivity, idim, idim, diff_inod )
                 end do
               end do
             end do
@@ -2086,6 +2102,21 @@ contains
       end if
 
       return
+
+    contains
+
+      !>@brief: Number of nodes per element of the mesh of a diffusivity field.
+      !> The field can be constant, element-wise (e.g. P0DG) or have the nodes of the pressure mesh, continuous or not.
+      !>@param  field Diffusivity (or thermal conductivity) field read from diamond
+      integer function diffusivity_nloc(field)
+        type(tensor_field), intent(in) :: field
+
+        diffusivity_nloc = field%mesh%shape%loc
+        if (diffusivity_nloc /= 1 .and. diffusivity_nloc /= Mdims%mat_nloc) then
+          FLAbort("Field "//trim(field%name)//" must be constant, element-wise or on the pressure mesh.")
+        end if
+      end function diffusivity_nloc
+
     end subroutine calculate_diffusivity
 
     !>@brief: Dispersion for porous media
