@@ -260,7 +260,7 @@ contains
         character( len = option_path_len ) :: option_name, sim_qlty
         integer :: phreeqc_id
         double precision, ALLOCATABLE, dimension(:,:) :: concetration_phreeqc
-        real :: total_mass_metal_before_adapt, total_mass_metal_after_adapt, total_mass_metal_after_correction, total_mass_metal_after_bound
+        real, allocatable, dimension(:) :: metal_mass_before_adapt, metal_mass_after_bound
         logical :: corr_mass_sat_on, corr_mass_target_fresh
         real, allocatable, dimension(:) :: sat_pore_vol_before_adapt
         logical, allocatable, dimension(:) :: massfix_use_rho
@@ -1106,9 +1106,9 @@ contains
             call petsc_logging(3,stages,ierrr,default=.true.)
             call petsc_logging(2,stages,ierrr,default=.true., push_no=7)
 
-            ! Call to calculate the metal total mass before adapting
+            ! Call to calculate the mass of each metal tracer before adapting
             if (have_metal_reactions()) then
-              call total_mass_metal(state, packed_state, Mdims, ndgln, CV_funs, total_mass_metal_before_adapt)
+              call total_mass_metal(state, packed_state, Mdims, ndgln, CV_funs, metal_mass_before_adapt)
             end if
 
             new_flux_as_old_after_adapt = .false.
@@ -1121,12 +1121,12 @@ contains
             if (have_metal_reactions()) then
               ! Call to bound the metal concentrations to avoid any unphysical value created by adaptivity
               call bound_metal_concentrations(state, packed_state, Mdims, ndgln)
-              ! Call to calculate the metal total mass after bounding
-              call total_mass_metal(state, packed_state, Mdims, ndgln, CV_funs, total_mass_metal_after_bound)
+              ! Call to calculate the mass of each metal tracer after bounding
+              call total_mass_metal(state, packed_state, Mdims, ndgln, CV_funs, metal_mass_after_bound)
               ! Applied only when requested
               if (have_option("/numerical_methods/correction_mass_metal")) then
                 call correction_mass_metal(state, packed_state, Mdims, ndgln, &
-                     total_mass_metal_before_adapt, total_mass_metal_after_bound)
+                     metal_mass_before_adapt, metal_mass_after_bound)
               end if
             end if
 

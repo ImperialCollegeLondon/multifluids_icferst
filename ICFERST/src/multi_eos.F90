@@ -3572,19 +3572,21 @@ contains
     end subroutine flash_gas_dissolution
 
     !> @author Meissam Bahlali
-    !>@brief: subroutine to calculate the metal total mass (in kg).
+    !>@brief: subroutine to calculate the mass of each metal tracer (in kg).
+    !> The fluid tracers come first and the solid tracers after them, both in the order of get_unique_metal_tracer_names.
     !>@param  state Linked list containing all the fields defined in diamond and considered by Fluidity
     !>@param  packed_state Linked list containing all the fields used by IC-FERST, memory partially shared with state
     !>@param Mdims Data type storing all the dimensions describing the mesh, fields, nodes, etc
     !>@param  ndgln Global to local variables
-    subroutine total_mass_metal(state, packed_state, Mdims, ndgln, CV_funs, metal_total_mass)
+    !>@param  metal_mass (out) mass of each metal tracer, size number of fluid tracers + number of solid tracers
+    subroutine total_mass_metal(state, packed_state, Mdims, ndgln, CV_funs, metal_mass)
       implicit none
       type(state_type), dimension(:), intent (inout) :: state
       type(state_type), intent (inout) :: packed_state
       type(multi_dimensions), intent (in) :: Mdims
       type(multi_ndgln), intent (in) :: ndgln
       type (multi_shape_funs) :: CV_funs
-      real, intent(out) :: metal_total_mass
+      real, dimension(:), allocatable, intent(out) :: metal_mass
       !Local types
       type tfield_ptr
         type(tensor_field), pointer :: p => null()
@@ -3607,12 +3609,18 @@ contains
       double precision :: phi_solid
       logical :: has_pvf
 
-      metal_total_mass = 0.0
-      if (.not. have_metal_reactions()) return
+      if (.not. have_metal_reactions()) then
+        allocate(metal_mass(0))
+        return
+      end if
 
       call get_metal_reactions(reacs)
       call get_unique_metal_tracer_names(fluid_names, n_fluids, want_solid=.false.)
       call get_unique_metal_tracer_names(solid_names, n_solids, want_solid=.true.)
+
+      ! One mass per tracer, so that the correction after an adapt never moves metal from one tracer to another.
+      allocate(metal_mass(n_fluids + n_solids))
+      metal_mass = 0.0
 
       ! Carrier phase per unique fluid (all reactions sharing a fluid declare the same phase,
       ! enforced in metal_reactions_exchange)
@@ -3645,6 +3653,9 @@ contains
       end if
       density => extract_tensor_field(packed_state,"PackedDensity")
       density_porous => extract_scalar_field( state(1), "porous_density" )
+      ! The phase volume fraction weights the fluid metal, as in metal_reactions_exchange.
+      pvf => extract_tensor_field(packed_state,"PackedPhaseVolumeFraction", stat)
+      has_pvf = (stat == 0)
       x => extract_vector_field( packed_state, "PressureCoordinate" )
       x_ndgln => get_ndglno( extract_mesh( state( 1 ), "PressureMesh_Continuous" ) )
       vfield => extract_vector_field(packed_state,"MASS_ELE")
@@ -3678,19 +3689,19 @@ contains
               else
                 rho_f = density%val(1, fluid_phase(k), cv_nod)
               end if
-              metal_total_mass = metal_total_mass + &
+              metal_mass(k) = metal_mass(k) + &
                    phi * S * rho_f * f_fluid(k)%p%val(1, fluid_phase(k), cv_nod) * (Mass_ELE(ele) / Mdims%cv_nloc)
             end do
             ! Solid metal: (1-phi) * rho_porous * C_s for each unique solid tracer
             do k = 1, n_solids
-              metal_total_mass = metal_total_mass + &
+              metal_mass(n_fluids + k) = metal_mass(n_fluids + k) + &
                    (1.d0 - phi_solid) * density_porous%val(p_den) * f_solid(k)%p%val(1,1,cv_nod) * (Mass_ELE(ele) / Mdims%cv_nloc)
             end do
           end if
         end do
       end do
 
-      call allsum(metal_total_mass)
+      call allsum(metal_mass)
 
     end subroutine total_mass_metal
 
@@ -3743,49 +3754,59 @@ contains
     end subroutine bound_metal_concentrations
 
     !> @author Meissam Bahlali
-    !>@brief: subroutine to apply a correction factor to the metal concentrations in order to conserve mass if needed.
+    !>@brief: subroutine to rescale each metal tracer after an adapt so that it keeps the mass it had before the adapt.
+    !> Every tracer has its own factor.
     !>@param  state Linked list containing all the fields defined in diamond and considered by Fluidity
     !>@param  packed_state Linked list containing all the fields used by IC-FERST, memory partially shared with state
     !>@param Mdims Data type storing all the dimensions describing the mesh, fields, nodes, etc
     !>@param  ndgln Global to local variables
-    subroutine correction_mass_metal(state, packed_state, Mdims, ndgln, total_mass_before, total_mass_after)
+    !>@param  mass_before mass of each metal tracer before the adapt, as given by total_mass_metal
+    !>@param  mass_after mass of each metal tracer after the adapt and bounding step, as given by total_mass_metal
+    subroutine correction_mass_metal(state, packed_state, Mdims, ndgln, mass_before, mass_after)
       implicit none
       type(state_type), dimension(:), intent (inout) :: state
       type(state_type), intent (inout) :: packed_state
       type(multi_dimensions), intent (in) :: Mdims
       type(multi_ndgln), intent (in) :: ndgln
-      real, intent(in) :: total_mass_before, total_mass_after
+      real, dimension(:), intent(in) :: mass_before, mass_after
       !Local variables
       type(tensor_field), pointer :: tracer_field
       character( len = OPTION_PATH_LEN ), dimension(:), allocatable :: fluid_names, solid_names
+      character( len = OPTION_PATH_LEN ) :: field_name
       integer :: n_fluids, n_solids, k, stat
       real :: correction_factor, error
 
       if (.not. have_metal_reactions()) return
 
-      ! If there is (numerically) no metal in the domain there is nothing to rescale;
-      ! avoids division by zero before any metal has been introduced
-      if (abs(total_mass_after) <= tiny(total_mass_after)) return
-
-      correction_factor = total_mass_before/total_mass_after
-
-      error = 1.0 / correction_factor - 1
-
-      if ( abs( error ) >= 0.01  ) then
-        if (getprocno() == 1) then
-          print *, "Mass is not conserved after the adaptivity and bounding step: error ", error, ". Too much mass has to be re-distributed across the domain. It is strongly advised to stop the simulation."
-        end if
+      ! Same order as in total_mass_metal: the fluid tracers first, then the solid tracers.
+      call get_unique_metal_tracer_names(fluid_names, n_fluids, want_solid=.false.)
+      call get_unique_metal_tracer_names(solid_names, n_solids, want_solid=.true.)
+      if (size(mass_before) /= n_fluids + n_solids .or. size(mass_after) /= n_fluids + n_solids) then
+        FLAbort("correction_mass_metal: the masses must hold one value per metal tracer.")
       end if
 
-      ! Rescale every fluid and solid metal tracer of every reaction by the same global factor
-      call get_unique_metal_tracer_names(fluid_names, n_fluids, want_solid=.false.)
-      do k = 1, n_fluids
-        tracer_field => extract_tensor_field(packed_state,"Packed"//trim(fluid_names(k)), stat)
-        if (stat == 0) tracer_field%val = tracer_field%val * correction_factor
-      end do
-      call get_unique_metal_tracer_names(solid_names, n_solids, want_solid=.true.)
-      do k = 1, n_solids
-        tracer_field => extract_tensor_field(packed_state,"Packed"//trim(solid_names(k)), stat)
+      do k = 1, n_fluids + n_solids
+        if (k <= n_fluids) then
+          field_name = fluid_names(k)
+        else
+          field_name = solid_names(k - n_fluids)
+        end if
+
+        ! A tracer with (numerically) no mass has nothing to rescale, and this avoids a division by zero.
+        if (abs(mass_after(k)) <= tiny(mass_after(k))) cycle
+
+        correction_factor = mass_before(k) / mass_after(k)
+        ! Share of the mass after the adapt that has to be removed (positive) or added (negative).
+        error = 1.0 - correction_factor
+
+        if ( abs( error ) >= 0.01  ) then
+          if (getprocno() == 1) then
+            print *, "Metal tracer ", trim(field_name), ": the adaptivity and bounding step changed its mass by ", error, &
+                 " of its value. It is rescaled to the mass it had before the adapt."
+          end if
+        end if
+
+        tracer_field => extract_tensor_field(packed_state,"Packed"//trim(field_name), stat)
         if (stat == 0) tracer_field%val = tracer_field%val * correction_factor
       end do
 
