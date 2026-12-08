@@ -828,56 +828,39 @@ contains
         integer, dimension( : ), intent(in) :: cv_ndgln
         real, dimension( : ), intent(inout) :: drhodp_porous
         !Local variables
-        type( tensor_field ), pointer :: pressure
         type( scalar_field ), pointer :: porous_coef
-        real, dimension(Mdims%totele) :: cv_counter
-        integer :: stat
-        real :: ref_pressure
-        real, dimension ( : ), allocatable :: ref_pressure_field
-        !Variables for python function for surface pressure
-        type (scalar_field) :: sfield
-        type (scalar_field), pointer :: pnt_sfield
-        type (vector_field), pointer :: position
-
+        type( vector_field ), pointer :: porosity, positions
+        real, dimension( : ), allocatable :: sum_weight
+        real :: weight
         integer :: ele, cv_inod, iloc, i, multiplier
 
-        !!$ phi = phi_initial*exp(C0 * ( P_res-P_surf) )
-        pressure => extract_tensor_field( packed_state, 'PackedCVPressure', stat )  ! <= for inertia only
-        if (stat/=0) pressure => extract_tensor_field( packed_state, "PackedFEPressure", stat )
-
         porous_coef => extract_scalar_field(state(1), "porous_compressibility")
+        porosity => extract_vector_field(packed_state, "Porosity")
+        positions => extract_vector_field(state(1), "Coordinate")
 
-        allocate( ref_pressure_field( Mdims%cv_nonods ) ) ; ref_pressure_field = 0.
-
-        if (have_option("/numerical_methods/Surface_pressure/python")) then
-          !By default the pressure mesh (position 1)
-          pnt_sfield => extract_scalar_field(state(1),1)
-          position => get_external_coordinate_field(packed_state, pnt_sfield%mesh)
-          call allocate (sfield, pnt_sfield%mesh, "Temporary_surface_pressure")
-          call initialise_field(sfield, "/numerical_methods/Surface_pressure" , position)
-          ref_pressure_field = sfield%val
-        else
-          call get_option("/numerical_methods/Surface_pressure/constant", ref_pressure, default = 1e5)
-          ref_pressure_field(:) = ref_pressure
-        end if
-
-        cv_counter = 0
+        allocate( sum_weight( Mdims%cv_nonods ) ) ; sum_weight = 0.
+        drhodp_porous = 0.
 
         !To loop over the porous_compressibility coefficient
         multiplier = 1; if (size(porous_coef%val) == 1)  multiplier = 0
 
         do ele = 1, Mdims%totele
-          i = ele * multiplier + (1 - multiplier)
+            i = ele * multiplier + (1 - multiplier)
+            ! pore volume of the element
+            weight = simplex_volume(positions, ele) * porosity%val(1, ele)
             do iloc = 1,Mdims%cv_nloc
                 cv_inod = cv_ndgln((ele-1)*Mdims%cv_nloc+iloc)
-                cv_counter( ele ) = cv_counter( ele ) + 1.0
                 ! 1/phi * d(rho*phi)/dt = ( drho/dp + rho * 1/phi * dphi/dp ) * dp/dt, here we store 1/phi * dphi/dp (= c_r, compressibility coefficient, given by user) in drhodp_porous (it will be used in Calculate_All_Rhos):
-                drhodp_porous(cv_inod) = porous_coef%val(i)
+                drhodp_porous(cv_inod) = drhodp_porous(cv_inod) + weight * porous_coef%val(i)
+                sum_weight(cv_inod) = sum_weight(cv_inod) + weight
             end do
         end do
 
-        deallocate( ref_pressure_field )
-        if (have_option("/numerical_methods/Surface_pressure/python")) call deallocate(sfield)
+        where (sum_weight > 0.)
+            drhodp_porous = drhodp_porous / sum_weight
+        end where
+
+        deallocate( sum_weight )
 
     end subroutine Calculate_porous_Rho_dRhoP
 
