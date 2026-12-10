@@ -447,6 +447,7 @@ contains
         type (scalar_field) :: sfield
         type (scalar_field), pointer :: pnt_sfield
         type (vector_field), pointer :: position
+        real :: density_variation_multiplier
 
         if (present_and_true(use_old_pressure)) then
             pressure => extract_tensor_field( packed_state, 'PackedOldCVPressure', stat )  ! <= for inertia only
@@ -623,27 +624,31 @@ contains
             allocate(remove_P_dep(1))
             !Check if user specified to remove pressure terms
             remove_P_dep(1) = have_option(trim(eos_option_path) // '/Remove_P_dependencies')
+            !Check if user specifies a multiplier to density to change the extent of change from ground state:
+            !i.e. rho_f = 1000 + multiplier*f(T, P, C)
+            !Multiplier default value is 1 so the original EOS is implemented
+            call get_option(trim(eos_option_path) // '/density_variation_multiplier', density_variation_multiplier, default = 1.0)
             !Initialize density calculation for fresh water
             rho = 1e3
             !Add pressure dependencies if need to
-            if (.not. remove_P_dep(1)) rho = rho + 1e3*RM6*(489*pressure%val(1,1,:)*RM6-0.333*(pressure%val(1,1,:)*RM6)**2)
+            if (.not. remove_P_dep(1)) rho = rho + 1e3*RM6*(489*pressure%val(1,1,:)*RM6-0.333*(pressure%val(1,1,:)*RM6)**2)*density_variation_multiplier
             !Add temperature contribution
             if (have_temperature_field) then
-              rho = rho + 1e3*RM6*(-80*(temperature % val - 273.15) - 3.3*((temperature % val - 273.15))**2 + 0.00175*((temperature % val - 273.15))**3)
+              rho = rho + 1e3*RM6*(-80*(temperature % val - 273.15) - 3.3*((temperature % val - 273.15))**2 + 0.00175*((temperature % val - 273.15))**3)*density_variation_multiplier
               !If pressure is not removed, add pressure-related temperature terms
               if (.not. remove_P_dep(1)) rho = rho + 1e3*RM6*(- 2*(temperature % val - 273.15)*pressure%val(1,1,:)*RM6+ 0.016*((temperature % val - 273.15))**2*pressure%val(1,1,:)*RM6 - &
-              1.3e-5*((temperature % val - 273.15))**3*pressure%val(1,1,:)*RM6- 0.002*(temperature % val - 273.15)*(pressure%val(1,1,:)*RM6)**2)
+              1.3e-5*((temperature % val - 273.15))**3*pressure%val(1,1,:)*RM6- 0.002*(temperature % val - 273.15)*(pressure%val(1,1,:)*RM6)**2)*density_variation_multiplier
             endif
             !Add the brine contribution if salinity is provided
             if (have_concentration_field) then
-              rho = rho + 1e3*Concentration % val*(0.668 + 0.44*Concentration % val)
+              rho = rho + 1e3*Concentration % val*(0.668 + 0.44*Concentration % val)*density_variation_multiplier
               !If pressure is not removed, add pressure-related salinity terms
-              if (.not. remove_P_dep(1)) rho = rho + 1e3*Concentration % val *RM6*(300*pressure%val(1,1,:)*RM6 - 2400*pressure%val(1,1,:)*RM6*Concentration % val)
+              if (.not. remove_P_dep(1)) rho = rho + 1e3*Concentration % val *RM6*(300*pressure%val(1,1,:)*RM6 - 2400*pressure%val(1,1,:)*RM6*Concentration % val)*density_variation_multiplier
               !Add tempeature-related salinity terms
               if (have_temperature_field) then
-                rho = rho + 1e3*Concentration % val*RM6*(temperature % val-273.15) * (80 + 3*(temperature % val-273.15)-3300*Concentration % val)
+                rho = rho + 1e3*Concentration % val*RM6*(temperature % val-273.15) * (80 + 3*(temperature % val-273.15)-3300*Concentration % val)*density_variation_multiplier
                 !If pressure is not removed, add pressure-temperature-salinity terms
-                if (.not. remove_P_dep(1)) rho = rho + 1e3*Concentration % val*RM6*(temperature % val-273.15)*(-13*pressure%val(1,1,:)*RM6 + 47*pressure%val(1,1,:)*RM6*Concentration % val)
+                if (.not. remove_P_dep(1)) rho = rho + 1e3*Concentration % val*RM6*(temperature % val-273.15)*(-13*pressure%val(1,1,:)*RM6 + 47*pressure%val(1,1,:)*RM6*Concentration % val)*density_variation_multiplier
               endif
             endif
 
@@ -655,18 +660,18 @@ contains
 
               RhoPlus = 1e3 * ( 1 + RM6 * (-80*(temperature % val - 273.15) - 3.3*((temperature % val - 273.15))**2 + 0.00175*((temperature % val - 273.15))**3 + 489*(pressure%val(1,1,:) + perturbation_pressure)*RM6 &
               - 2*(temperature % val - 273.15)*(pressure%val(1,1,:) + perturbation_pressure)*RM6 + 0.016*((temperature % val - 273.15))**2*(pressure%val(1,1,:) + perturbation_pressure)*RM6 - &
-              1.3e-5*((temperature % val - 273.15))**3*(pressure%val(1,1,:) + perturbation_pressure)*RM6 -0.333*((pressure%val(1,1,:) + perturbation_pressure)*RM6)**2 - 0.002*(temperature % val - 273.15)*((pressure%val(1,1,:) + perturbation_pressure)*RM6)**2))
+              1.3e-5*((temperature % val - 273.15))**3*(pressure%val(1,1,:) + perturbation_pressure)*RM6 -0.333*((pressure%val(1,1,:) + perturbation_pressure)*RM6)**2 - 0.002*(temperature % val - 273.15)*((pressure%val(1,1,:) + perturbation_pressure)*RM6)**2)*density_variation_multiplier)
 
               RhoMinus = 1e3 * ( 1 + RM6 * (-80*(temperature % val - 273.15) - 3.3*((temperature % val - 273.15))**2 + 0.00175*((temperature % val - 273.15))**3 + 489*(pressure%val(1,1,:) - perturbation_pressure)*RM6 - &
                2*(temperature % val - 273.15)*(pressure%val(1,1,:) - perturbation_pressure)*RM6 + 0.016*((temperature % val - 273.15))**2*(pressure%val(1,1,:) - perturbation_pressure)*RM6 - &
-               1.3e-5*((temperature % val - 273.15))**3*(pressure%val(1,1,:) - perturbation_pressure)*RM6 -0.333*((pressure%val(1,1,:) - perturbation_pressure)*RM6)**2 - 0.002*(temperature % val - 273.15)*((pressure%val(1,1,:) - perturbation_pressure)*RM6)**2))
+               1.3e-5*((temperature % val - 273.15))**3*(pressure%val(1,1,:) - perturbation_pressure)*RM6 -0.333*((pressure%val(1,1,:) - perturbation_pressure)*RM6)**2 - 0.002*(temperature % val - 273.15)*((pressure%val(1,1,:) - perturbation_pressure)*RM6)**2)*density_variation_multiplier)
               if (have_concentration_field) then
                   !Add the brine contribution
                   RhoPlus = RhoPlus + 1e3*Concentration % val * (0.668 + 0.44*Concentration % val + RM6 * (300*(pressure%val(1,1,:) + perturbation_pressure)*RM6 - 2400*(pressure%val(1,1,:) + perturbation_pressure)*RM6*Concentration % val + (temperature % val - 273.15) * &
-                  (80 + 3*(temperature % val - 273.15) - 3300*Concentration % val - 13*(pressure%val(1,1,:) + perturbation_pressure)*RM6 + 47*(pressure%val(1,1,:) + perturbation_pressure)*RM6*Concentration % val)))
+                  (80 + 3*(temperature % val - 273.15) - 3300*Concentration % val - 13*(pressure%val(1,1,:) + perturbation_pressure)*RM6 + 47*(pressure%val(1,1,:) + perturbation_pressure)*RM6*Concentration % val)))*density_variation_multiplier
                   !Add the brine contribution
                   RhoMinus = RhoMinus + 1e3*Concentration % val * (0.668 + 0.44*Concentration % val + RM6 * (300*(pressure%val(1,1,:) - perturbation_pressure)*RM6 - 2400*(pressure%val(1,1,:) - perturbation_pressure)*RM6*Concentration % val + (temperature % val - 273.15) * &
-                  (80 + 3*(temperature % val - 273.15) - 3300*Concentration % val - 13*(pressure%val(1,1,:) - perturbation_pressure)*RM6 + 47*(pressure%val(1,1,:) - perturbation_pressure)*RM6*Concentration % val)))
+                  (80 + 3*(temperature % val - 273.15) - 3300*Concentration % val - 13*(pressure%val(1,1,:) - perturbation_pressure)*RM6 + 47*(pressure%val(1,1,:) - perturbation_pressure)*RM6*Concentration % val)))*density_variation_multiplier
               end if
               dRhodP = 0.5 * ( RhoPlus - RhoMinus ) / perturbation_pressure
 
@@ -2359,6 +2364,7 @@ contains
       logical :: viscosity_BW, viscosity_HP, viscosity_Coumou
       logical :: have_temperature_field, have_concentration_field
       real :: c, T, val
+      real :: viscosity_multiplier
 
         do iphase = 1, Mdims%nphase
           viscosity_BW = have_option("/material_phase["// int2str( iphase - 1 )//"]/phase_properties/Viscosity/tensor_field"//&
@@ -2373,6 +2379,12 @@ contains
             Concentration => extract_scalar_field( state( iphase ), 'Concentration', stat )
             have_concentration_field = ( stat == 0 )
             t_field => extract_tensor_field( state( iphase ), 'Viscosity', stat )
+	    !Check the viscosity variation multiplier specified by user:
+	    !Viscosity = 1e-3 * f(T,C)*multiplier --> it scales the baseline AND variation
+	    !Multiplier default of 1 results in the original BW EOS
+            call get_option("/material_phase["// int2str( iphase - 1 )//"]/phase_properties/Viscosity/tensor_field"//&
+                "::Viscosity/diagnostic/viscosity_EOS/viscosity_BW::Internal/viscosity_multiplier", viscosity_multiplier, default=1.0)
+
             if (.not. (have_temperature_field)) then
               FLAbort( "Temperature field needed for BW1992 viscosity EOS." )
             else
@@ -2392,27 +2404,27 @@ contains
                   if (have_concentration_field) then
                     c = concentration%val(cv_nod)
                     t_field%val(1, 1, cv_nod) = 1e-3 * (0.1 + 0.333*c + (1.65 + 91.9 * (c)**3) * exp(-(0.42 * ((c)**0.8-0.17)**2 + 0.045) &
-                    * (T - 273.15)**0.8))
+                    * (T - 273.15)**0.8)) * viscosity_multiplier
                     t_field%val(1, 2, cv_nod) = 0.0
                     t_field%val(1, 3, cv_nod) = 0.0
                     t_field%val(2, 1, cv_nod) = 0.0
                     t_field%val(2, 2, cv_nod) = 1e-3 * (0.1 + 0.333*c + (1.65 + 91.9 * (c)**3) * exp(-(0.42 * ((c)**0.8-0.17)**2 + 0.045) &
-                    * (T - 273.15)**0.8))
+                    * (T - 273.15)**0.8)) * viscosity_multiplier
                     t_field%val(2, 3, cv_nod) = 0.0
                     t_field%val(3, 1, cv_nod) = 0.0
                     t_field%val(3, 2, cv_nod) = 0.0
                     t_field%val(3, 3, cv_nod) = 1e-3 * (0.1 + 0.333*c + (1.65 + 91.9 * (c)**3) * exp(-(0.42 * ((c)**0.8-0.17)**2 + 0.045) &
-                    * (T - 273.15)**0.8))
+                    * (T - 273.15)**0.8)) * viscosity_multiplier
                   else
-                    t_field%val(1, 1, cv_nod) = 1e-3 * (0.1 + (1.65) * exp(-(0.42 * (-0.17)**2 + 0.045) * (T - 273.15)**0.8))
+                    t_field%val(1, 1, cv_nod) = 1e-3 * (0.1 + (1.65) * exp(-(0.42 * (-0.17)**2 + 0.045) * (T - 273.15)**0.8)) * viscosity_multiplier
                     t_field%val(1, 2, cv_nod) = 0.0
                     t_field%val(1, 3, cv_nod) = 0.0
                     t_field%val(2, 1, cv_nod) = 0.0
-                    t_field%val(2, 2, cv_nod) = 1e-3 * (0.1 + (1.65) * exp(-(0.42 * (-0.17)**2 + 0.045) * (T - 273.15)**0.8))
+                    t_field%val(2, 2, cv_nod) = 1e-3 * (0.1 + (1.65) * exp(-(0.42 * (-0.17)**2 + 0.045) * (T - 273.15)**0.8)) * viscosity_multiplier
                     t_field%val(2, 3, cv_nod) = 0.0
                     t_field%val(3, 1, cv_nod) = 0.0
                     t_field%val(3, 2, cv_nod) = 0.0
-                    t_field%val(3, 3, cv_nod) = 1e-3 * (0.1 + (1.65) * exp(-(0.42 * (-0.17)**2 + 0.045) * (T - 273.15)**0.8))
+                    t_field%val(3, 3, cv_nod) = 1e-3 * (0.1 + (1.65) * exp(-(0.42 * (-0.17)**2 + 0.045) * (T - 273.15)**0.8)) * viscosity_multiplier
                   end if
                 end if
                 ! Make sure viscosity stays between bounds.
@@ -3338,6 +3350,7 @@ contains
       type (scalar_field) :: sfield
       type (scalar_field), pointer :: pnt_sfield
       type (vector_field), pointer :: position
+      real :: density_variation_multiplier
       !Provide input to find out EOS used
       if( icomp > 0 ) then
           eos_option_path = &
@@ -3397,6 +3410,9 @@ contains
         allocate(remove_P_dep(1))
         !Check if pressure dependencies need to be removed
         remove_P_dep(1) = have_option(trim(eos_option_path) // '/Remove_P_dependencies')
+	!Check the density variation multiplier specified by user        
+	call get_option(trim(eos_option_path) // '/density_variation_multiplier', density_variation_multiplier, default = 1.0)
+
         !!$ Reference density is calculated using reference C0, T0, P0.
         call get_option( trim( eos_option_path ) // '/T0', ref_T0, default=298.)
         call get_option( trim( eos_option_path ) // '/P0', ref_P0, default=1e5)
@@ -3405,9 +3421,9 @@ contains
         if (remove_P_dep(1)) ref_P0 = 0.
         !Calculate the reference freshwater density
         ref_rho = 1e3 * ( 1 + RM6 * (-80*(ref_T0 - 273.15) - 3.3*((ref_T0 - 273.15))**2 + 0.00175*((ref_T0 - 273.15))**3 + 489*ref_P0*RM6 - 2*(ref_T0 - 273.15)*ref_P0*RM6 + &
-        0.016*((ref_T0 - 273.15))**2*ref_P0*RM6 - 1.3e-5*((ref_T0 - 273.15))**3*ref_P0*RM6 -0.333*(ref_P0*RM6)**2 - 0.002*(ref_T0 - 273.15)*(ref_P0*RM6)**2))
+        0.016*((ref_T0 - 273.15))**2*ref_P0*RM6 - 1.3e-5*((ref_T0 - 273.15))**3*ref_P0*RM6 -0.333*(ref_P0*RM6)**2 - 0.002*(ref_T0 - 273.15)*(ref_P0*RM6)**2)*density_variation_multiplier)
         !Add the reference brine contribution
-        ref_rho = ref_rho + 1e3*ref_C0 * (0.668 + 0.44*ref_C0 + RM6 * (300*ref_P0*RM6 - 2400*ref_P0*RM6*ref_C0 + (ref_T0 - 273.15) * (80 + 3*(ref_T0 - 273.15) - 3300*ref_C0 - 13*ref_P0*RM6 + 47*ref_P0*RM6*ref_C0)))
+        ref_rho = ref_rho + 1e3*ref_C0 * (0.668 + 0.44*ref_C0 + RM6 * (300*ref_P0*RM6 - 2400*ref_P0*RM6*ref_C0 + (ref_T0 - 273.15) * (80 + 3*(ref_T0 - 273.15) - 3300*ref_C0 - 13*ref_P0*RM6 + 47*ref_P0*RM6*ref_C0)))*density_variation_multiplier
         deallocate(remove_P_dep)
       elseif( trim( eos_option_path ) == trim( option_path_comp ) // '/IAPWS1995_eos' ) then ! IAPWS (1995) EOS
         !!$ Reference density is calculated using reference T0.

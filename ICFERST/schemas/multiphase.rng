@@ -5376,6 +5376,16 @@ NOTE: Reference density is calculated using reference C0, T0, P0.</a:documentati
                 </element>
               </optional>
               <optional>
+                <element name="density_variation_multiplier">
+                  <a:documentation>Density variation multiplier, with default of 1.
+Note: in this case the variation of density from the ground state is scaled only:
+i.e. rho_f = rho_ref + f(T, P, C)*multiplier
+
+default value is 1 i.e. the original BW EOS</a:documentation>
+                  <ref name="real"/>
+                </element>
+              </optional>
+              <optional>
                 <element name="Remove_P_dependencies">
                   <a:documentation>Remove pressure terms in BW EOS by setting P=0. This is a temporary fix to running sim with well domains with non-Boussinesq</a:documentation>
                   <empty/>

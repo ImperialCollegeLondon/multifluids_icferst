@@ -1109,7 +1109,13 @@ viscosity_EOS_algorithm =
           ## Valid for ranges: T in [20,350] degrees Celsius.
           element viscosity_BW {
              attribute name { "Internal" },
-             attribute material_phase_support { "multiple" }
+             attribute material_phase_support { "multiple" },
+             ## Viscosity multiplier, with default of 1.
+             ## Note: in this case both the baseline and variation of viscosity are scaled
+             ## i.e. vis_f = vis_ref * f(T, P, C)*multiplier
+             ##
+             ## default value is 1 i.e. the original BW EOS
+             element viscosity_multiplier { real }?
           }|
           ## Huyakorn and Pinder (1978) EOS - "A pressure-enthalpy finite element model for simulating hydrothermal reservoirs"
           element viscosity_HP {

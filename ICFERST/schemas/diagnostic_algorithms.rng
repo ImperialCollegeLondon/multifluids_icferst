@@ -1482,6 +1482,16 @@ Valid for ranges: T in [20,350] degrees Celsius.</a:documentation>
           <attribute name="material_phase_support">
             <value>multiple</value>
           </attribute>
+          <optional>
+            <element name="viscosity_multiplier">
+              <a:documentation>Viscosity multiplier, with default of 1.
+Note: in this case both the baseline and variation of viscosity are scaled
+i.e. vis_f = vis_ref * f(T, P, C)*multiplier
+
+default value is 1 i.e. the original BW EOS</a:documentation>
+              <ref name="real"/>
+            </element>
+          </optional>
         </element>
         <element name="viscosity_HP">
           <a:documentation>Huyakorn and Pinder (1978) EOS - "A pressure-enthalpy finite element model for simulating hydrothermal reservoirs"</a:documentation>
