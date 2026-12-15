@@ -2385,9 +2385,10 @@ contains
             call get_option("/material_phase["// int2str( iphase - 1 )//"]/phase_properties/Viscosity/tensor_field"//&
                 "::Viscosity/diagnostic/viscosity_EOS/viscosity_BW::Internal/viscosity_multiplier", viscosity_multiplier, default=1.0)
 
-            ! bound viscosity multiplier above 0.01 to ensure positive value and causing problem to solver
-            viscosity_multiplier = max(viscosity_multiplier, 0.01)
-            
+            if (viscosity_multiplier <= 0.) then
+              FLAbort( "viscosity_multiplier for the BW viscosity EOS must be positive." )
+            end if
+
             if (.not. (have_temperature_field)) then
               FLAbort( "Temperature field needed for BW1992 viscosity EOS." )
             else
