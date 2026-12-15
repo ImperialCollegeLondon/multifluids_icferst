@@ -5379,7 +5379,7 @@ NOTE: Reference density is calculated using reference C0, T0, P0.</a:documentati
                 <element name="density_variation_multiplier">
                   <a:documentation>Density variation multiplier, with default of 1.
 Note: in this case the variation of density from the ground state is scaled only:
-i.e. rho_f = rho_ref + f(T, P, C)*multiplier
+i.e. rho_f = 1000 + f(T, P, C)*multiplier
 
 default value is 1 i.e. the original BW EOS</a:documentation>
                   <ref name="real"/>

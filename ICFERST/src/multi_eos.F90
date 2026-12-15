@@ -2402,21 +2402,24 @@ contains
             call get_option("/material_phase["// int2str( iphase - 1 )//"]/phase_properties/Viscosity/tensor_field"//&
                 "::Viscosity/diagnostic/viscosity_EOS/viscosity_BW::Internal/viscosity_multiplier", viscosity_multiplier, default=1.0)
 
+            ! bound viscosity multiplier above 0.01 to ensure positive value and causing problem to solver
+            viscosity_multiplier = max(viscosity_multiplier, 0.01)
+            
             if (.not. (have_temperature_field)) then
               FLAbort( "Temperature field needed for BW1992 viscosity EOS." )
             else
               do cv_nod=1,Mdims%cv_nonods
                 T = temperature%val(cv_nod)
                 if (T < 273.15) then
-                  t_field%val(1, 1, cv_nod) = 1.e-3
+                  t_field%val(1, 1, cv_nod) = 1.e-3*viscosity_multiplier
                   t_field%val(1, 2, cv_nod) = 0.0
                   t_field%val(1, 3, cv_nod) = 0.0
                   t_field%val(2, 1, cv_nod) = 0.0
-                  t_field%val(2, 2, cv_nod) = 1.e-3
+                  t_field%val(2, 2, cv_nod) = 1.e-3*viscosity_multiplier
                   t_field%val(2, 3, cv_nod) = 0.0
                   t_field%val(3, 1, cv_nod) = 0.0
                   t_field%val(3, 2, cv_nod) = 0.0
-                  t_field%val(3, 3, cv_nod) = 1.e-3
+                  t_field%val(3, 3, cv_nod) = 1.e-3*viscosity_multiplier
                 else
                   if (have_concentration_field) then
                     c = concentration%val(cv_nod)
@@ -2445,9 +2448,9 @@ contains
                   end if
                 end if
                 ! Make sure viscosity stays between bounds.
-                t_field%val(1, 1, cv_nod) = max(min(t_field%val(1, 1, cv_nod),1.e-3), 1.e-4)
-                t_field%val(2, 2, cv_nod) = max(min(t_field%val(1, 1, cv_nod),1.e-3), 1.e-4)
-                t_field%val(3, 3, cv_nod) = max(min(t_field%val(1, 1, cv_nod),1.e-3), 1.e-4)
+                t_field%val(1, 1, cv_nod) = max(min(t_field%val(1, 1, cv_nod),1.e-3*viscosity_multiplier), 1.e-4*viscosity_multiplier)
+                t_field%val(2, 2, cv_nod) = max(min(t_field%val(1, 1, cv_nod),1.e-3*viscosity_multiplier), 1.e-4*viscosity_multiplier)
+                t_field%val(3, 3, cv_nod) = max(min(t_field%val(1, 1, cv_nod),1.e-3*viscosity_multiplier), 1.e-4*viscosity_multiplier)
               end do
             end if
           else if (viscosity_HP) then ! Huyakorn and Pinder (1978) EOS - "A pressure-enthalpy finite element model for simulating hydrothermal reservoirs"
