@@ -2242,6 +2242,8 @@ contains
                       cfs_dp = 0.0
                       do cfs_count = Mspars%CMC%fin( cfs_i ), Mspars%CMC%fin( cfs_i + 1 ) - 1
                           cfs_j = Mspars%CMC%col( cfs_count )
+                          ! Lumped storage
+                          if ( lump_porous_storage ) cfs_j = cfs_i
                           cfs_dp = cfs_dp + cty_mass_mn( cfs_count ) * ( pressure%val( 1, 1, cfs_j ) - cfs_pold%val( 1, 1, cfs_j ) )
                       end do
                       cfs_den_star( 1:final_phase, cfs_i ) = DEN_PFROZEN( 1:final_phase, cfs_i ) &

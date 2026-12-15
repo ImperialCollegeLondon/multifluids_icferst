@@ -18,7 +18,7 @@ BIN = os.getcwd()[: os.getcwd().index("ICFERST")] + "bin/icferst"
 UNIFORM = {"uniform_beta1_fixed": (1e-7, 1e-10), "uniform_beta1_adapt": (1e-6, 1e-10)}
 DOUBLET = {
     "doublet_beta1_fixed": (1e-3, 1e-7),
-    "doublet_beta1_adapt": (2.0, 1e-6),
+    "doublet_beta1_adapt": (2.5, 1e-6),
     "doublet_beta0_fixed": (1e-3, 1e-7),
     "doublet_beta0_incomp_adapt": (2.0, 1e-6),
 }

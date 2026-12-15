@@ -2930,8 +2930,14 @@ end if
             do cty_n = 1, Mdims%cv_nonods
                 do cty_c = Mspars%CMC%fin( cty_n ), Mspars%CMC%fin( cty_n + 1 ) - 1
                     cty_j = Mspars%CMC%col( cty_c )
-                    cty_r%val( 1, cty_n ) = cty_r%val( 1, cty_n ) - DIAG_SCALE_PRES( 1, cty_n ) * MASS_MN_PRES( cty_c ) &
-                        * ( P_ALL%VAL( 1, 1, cty_j ) - cty_pold%VAL( 1, 1, cty_j ) )
+                    ! Lumped storage
+                    if ( lump_porous_storage ) then
+                        cty_r%val( 1, cty_n ) = cty_r%val( 1, cty_n ) - DIAG_SCALE_PRES( 1, cty_n ) * MASS_MN_PRES( cty_c ) &
+                            * ( P_ALL%VAL( 1, 1, cty_n ) - cty_pold%VAL( 1, 1, cty_n ) )
+                    else
+                        cty_r%val( 1, cty_n ) = cty_r%val( 1, cty_n ) - DIAG_SCALE_PRES( 1, cty_n ) * MASS_MN_PRES( cty_c ) &
+                            * ( P_ALL%VAL( 1, 1, cty_j ) - cty_pold%VAL( 1, 1, cty_j ) )
+                    end if
                     do cty_ip = 1, Mdims%npres
                         if ( got_free_surf ) cty_r%val( cty_ip, cty_n ) = cty_r%val( cty_ip, cty_n ) &
                             - MASS_SUF( cty_c ) * ( P_ALL%VAL( 1, cty_ip, cty_j ) - cty_pold%VAL( 1, cty_ip, cty_j ) )
@@ -3480,6 +3486,8 @@ end if
             DO CV_NOD = 1, Mdims%cv_nonods
                 DO COUNT = Mspars%CMC%fin( CV_NOD ), Mspars%CMC%fin( CV_NOD + 1 ) - 1
                     CV_JNOD = Mspars%CMC%col( COUNT )
+                    ! Lumped storage
+                    if ( lump_porous_storage ) CV_JNOD = CV_NOD
                     rhs_p%val( 1, CV_NOD ) = rhs_p%val( 1, CV_NOD ) &
                         - DIAG_SCALE_PRES( 1, CV_NOD ) * MASS_MN_PRES( COUNT ) &
                         * ( P_ALL%VAL( 1, 1, CV_JNOD ) - POLD_ALL%VAL( 1, 1, CV_JNOD ) )
