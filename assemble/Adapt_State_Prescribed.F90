@@ -133,6 +133,7 @@ contains
     integer, dimension(:), allocatable :: sndgln
     logical :: copy_mesh
     type(state_type), dimension(size(states)) :: interpolate_states
+    real, dimension(:), allocatable :: weight_storage_old
     type(mesh_type) :: lnew_positions_mesh
     type(mesh_type), pointer :: old_linear_mesh
     type(vector_field) :: old_positions, lnew_positions
@@ -201,6 +202,7 @@ contains
       ! Reference fields to be interpolated in interpolate_states
       call select_fields_to_interpolate(states(i), interpolate_states(i))
     end do
+    call capture_storage_projection_weight(states, weight_storage_old)
 
     do i = 1, size(states)
       call deallocate(states(i))
@@ -226,7 +228,8 @@ contains
     call set_boundary_conditions_values(states)
 
     ! Interpolate fields
-    call interpolate(interpolate_states, states)
+    call interpolate(interpolate_states, states, weight_A_storage = weight_storage_old)
+    deallocate(weight_storage_old)
 
     ! Deallocate the old fields used for interpolation, referenced in
     ! interpolate_states

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testproblem>
+  <name>pressure_storage_conservation_adapt</name>
+  <owner userid="mbahlali"/>
+  <tags>flml icferst adaptivity</tags>
+  <problem_definition length="short" nprocs="1">
+    <command_line>../../../bin/icferst z_storage_rock.mpml &amp;&amp; ../../../bin/icferst z_storage_rock_disabled.mpml &amp;&amp; ../../../bin/icferst z_storage_fluid.mpml &amp;&amp; ../../../bin/icferst z_storage_fluid_disabled.mpml</command_line>
+  </problem_definition>
+  <variables>
+    <variable name="ledgers" language="python">
+import storage_ledger
+ledgers = storage_ledger.all_ledgers()
+    </variable>
+  </variables>
+  <pass_tests>
+    <test name="every run wrote its dumps and adapted its mesh" language="python">
+for key in ('rock', 'rock_disabled', 'fluid', 'fluid_disabled'):
+    assert ledgers[key]['dumps'] &gt;= 20 and ledgers[key]['adapts'] &gt;= 3, key
+    </test>
+    <test name="rock compressibility: the adapts keep the stored water" language="python">
+assert ledgers['rock']['adapt'] &lt;= 1.0e-9
+    </test>
+    <test name="compressible fluid: the adapts keep the fluid mass" language="python">
+assert ledgers['fluid']['adapt'] &lt;= 1.0e-9
+    </test>
+    <test name="rock compressibility: the plain projection of the disabled run moves water" language="python">
+assert ledgers['rock_disabled']['adapt'] &gt;= 1.0e-8
+    </test>
+    <test name="compressible fluid: the plain projection of the disabled run moves mass" language="python">
+assert ledgers['fluid_disabled']['adapt'] &gt;= 1.0e-8
+    </test>
+    <test name="the plain time steps and the first step keep the stored quantity" language="python">
+for key in ('rock', 'rock_disabled', 'fluid', 'fluid_disabled'):
+    assert ledgers[key]['step'] &lt;= 1.0e-9 and ledgers[key]['first'] &lt;= 1.0e-9, key
+    </test>
+  </pass_tests>
+</testproblem>

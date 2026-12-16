@@ -535,6 +535,41 @@ contains
                   end if
                 end if
             end do
+
+            !Fields that carry drho/dp and the density across mesh adapts, for the storage weighted projection of the Pressure (one compressible reservoir phase, see Interpolation_manager)
+            if (have_option('/mesh_adaptivity/hr_adaptivity') .and. nphase == 1 .and. ncomp == 0 .and. &
+                .not. have_option("/numerical_methods/disable_all_conservative_adaptivity") .and. &
+                .not. have_option("/numerical_methods/disable_pressure_conservative_adaptivity") .and. &
+                have_option("/material_phase[0]/phase_properties/Density") .and. &
+                .not. have_option("/material_phase[0]/phase_properties/Density/incompressible") .and. &
+                .not. have_option("/material_phase[0]/phase_properties/Density/compressible/Boussinesq_approximation") .and. &
+                .not. have_option("/material_phase[0]/phase_properties/Density/python_state/Boussinesq_approximation") .and. &
+                have_option("/material_phase[0]/scalar_field::Pressure/prognostic/galerkin_projection/continuous") .and. &
+                .not. have_option("/material_phase[0]/scalar_field::Pressure/prognostic/galerkin_projection/supermesh_free")) then
+              do k = 1, 2
+                if (k == 1) then
+                  option_name = "Fluid_storage_derivative"
+                else
+                  option_name = "Fluid_storage_density"
+                end if
+                option_path = "/material_phase[0]/scalar_field::"//trim(option_name)
+                if (.not.have_option(option_path)) then
+                  call add_option(trim(option_path),  stat=stat)
+                  option_path = "/material_phase[0]/scalar_field::"//trim(option_name)//"/prescribed"
+                  call add_option(trim(option_path)//"/mesh::PressureMesh",  stat=stat)
+                  call add_option(trim(option_path)//"/value::WholeMesh",  stat=stat)
+                  call add_option(trim(option_path)//"/value::WholeMesh/no_initial_condition",  stat=stat)
+                  call add_option(trim(option_path)//"/output",  stat=stat)
+                  call add_option(trim(option_path)//"/stat",  stat=stat)
+                  call add_option(trim(option_path)//"/stat/exclude_from_stat",  stat=stat)
+                  call add_option(trim(option_path)//"/detectors",  stat=stat)
+                  call add_option(trim(option_path)//"/detectors/exclude_from_detectors",  stat=stat)
+                  call add_option(trim(option_path)//"/do_not_recalculate",  stat=stat)
+                  call add_option(trim(option_path)//"/consistent_interpolation",  stat=stat)
+                  call copy_option("simulation_name", trim(option_path)//"/output/exclude_from_vtu")
+                end if
+              end do
+            end if
         end if
 
         !Add dummy fields to ensure that the well geometries are preserved when the mesh is adapted

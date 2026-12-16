@@ -79,7 +79,7 @@ contains
         character( len = option_path_len ), dimension( : ), allocatable :: eos_option_path
         type( tensor_field ), pointer :: PackedDRhoDPressure ! (nphase, cv_nonods)
         type( tensor_field ), pointer :: field1, field2, field3, field4
-        type( scalar_field ), pointer :: Cp_s, Density
+        type( scalar_field ), pointer :: Cp_s, Density, drhodp_adapt
         integer :: icomp, iphase, ncomp, sc, ec, sp, ep, ip, stat, cv_iloc, cv_nod, ele
         logical :: compute_rhoCP
         logical, parameter :: harmonic_average=.false.
@@ -239,6 +239,25 @@ contains
                   else
                     PackedDRhoDPressure%val( 1, iphase, : ) = dRhodP
                   end if
+                end if
+                !Kept for the storage weighted projection of the Pressure across mesh adapts
+                drhodp_adapt => extract_scalar_field( state( iphase ), 'Fluid_storage_derivative', stat )
+                if ( stat == 0 ) then
+                  if ( size( drhodp_adapt%val ) /= cv_nonods ) then
+                    FLAbort("Fluid_storage_derivative is not on the nodes of the pressure mesh")
+                  end if
+                  if (has_boussinesq_aprox) then
+                    drhodp_adapt%val = 0.
+                  else
+                    drhodp_adapt%val = dRhodP
+                  end if
+                end if
+                drhodp_adapt => extract_scalar_field( state( iphase ), 'Fluid_storage_density', stat )
+                if ( stat == 0 ) then
+                  if ( size( drhodp_adapt%val ) /= cv_nonods ) then
+                    FLAbort("Fluid_storage_density is not on the nodes of the pressure mesh")
+                  end if
+                  drhodp_adapt%val = Rho
                 end if
                  Cp_s => extract_scalar_field( state( iphase ), 'TemperatureHeatCapacity', stat )
                  !Cp_s => extract_scalar_field( state( iphase ), 'ConcentrationHeatCapacity', stat )

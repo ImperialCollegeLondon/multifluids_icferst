@@ -1135,7 +1135,7 @@ contains
     !> Conservation weight for the weighted Galerkin projection, captured on the old mesh.
     !> @author Meissam Bahlali
     real, dimension(:), allocatable :: weight_old
-    real, dimension(:), allocatable :: weight_thermal_old, weight_solid_old
+    real, dimension(:), allocatable :: weight_thermal_old, weight_solid_old, weight_storage_old
     !> Total porosity per old element.
     !> Captured alongside weight_old when the model defines porosity_total.
     real, dimension(:), allocatable :: weight_total_old
@@ -1248,6 +1248,7 @@ contains
       ! to the next. Zero-length arrays when the corresponding projection is not in use.
       call capture_thermal_projection_weight(states, weight_thermal_old)
       call capture_solid_projection_weight(states, weight_solid_old)
+      call capture_storage_projection_weight(states, weight_storage_old)
       if(allocated(weight_old)) deallocate(weight_old)
       if(allocated(weight_total_old)) deallocate(weight_total_old)
       if(has_scalar_field(states(1), "Porosity")) then
@@ -1383,31 +1384,37 @@ contains
           if(associated(node_ownership)) then
             call interpolate(interpolate_states, states, map = node_ownership, only_owned=.true., &
                              weight_A = weight_old, weight_A_total = weight_total_old, &
-                         weight_A_thermal = weight_thermal_old, weight_A_solid = weight_solid_old)
+                         weight_A_thermal = weight_thermal_old, weight_A_solid = weight_solid_old, &
+                         weight_A_storage = weight_storage_old)
           else
             call interpolate(interpolate_states, states, only_owned=.true., &
                              weight_A = weight_old, weight_A_total = weight_total_old, &
-                         weight_A_thermal = weight_thermal_old, weight_A_solid = weight_solid_old)
+                         weight_A_thermal = weight_thermal_old, weight_A_solid = weight_solid_old, &
+                         weight_A_storage = weight_storage_old)
           end if
           deallocate(weight_total_old)
         else
           if(associated(node_ownership)) then
             call interpolate(interpolate_states, states, map = node_ownership, only_owned=.true., &
                              weight_A = weight_old, &
-                         weight_A_thermal = weight_thermal_old, weight_A_solid = weight_solid_old)
+                         weight_A_thermal = weight_thermal_old, weight_A_solid = weight_solid_old, &
+                         weight_A_storage = weight_storage_old)
           else
             call interpolate(interpolate_states, states, only_owned=.true., weight_A = weight_old, &
-                         weight_A_thermal = weight_thermal_old, weight_A_solid = weight_solid_old)
+                         weight_A_thermal = weight_thermal_old, weight_A_solid = weight_solid_old, &
+                         weight_A_storage = weight_storage_old)
           end if
         end if
         deallocate(weight_old)
       else
         if(associated(node_ownership)) then
           call interpolate(interpolate_states, states, map = node_ownership, only_owned=.true., &
-                         weight_A_thermal = weight_thermal_old, weight_A_solid = weight_solid_old)
+                         weight_A_thermal = weight_thermal_old, weight_A_solid = weight_solid_old, &
+                         weight_A_storage = weight_storage_old)
         else
           call interpolate(interpolate_states, states, only_owned=.true., &
-                         weight_A_thermal = weight_thermal_old, weight_A_solid = weight_solid_old)
+                         weight_A_thermal = weight_thermal_old, weight_A_solid = weight_solid_old, &
+                         weight_A_storage = weight_storage_old)
         end if
       end if
 

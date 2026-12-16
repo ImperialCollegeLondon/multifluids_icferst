@@ -58,6 +58,7 @@ module interpolation_manager
 
   public :: interpolate, interpolation_manager_check_options
   public :: capture_thermal_projection_weight, capture_solid_projection_weight
+  public :: capture_storage_projection_weight
   
   interface collect_fields_to_interpolate
     module procedure collect_fields_to_interpolate_single_state, collect_fields_to_interpolate_multiple_states
@@ -66,7 +67,7 @@ module interpolation_manager
 contains
 
   subroutine interpolate(states_old, states_new, map, only_owned, weight_A, weight_A_total, &
-                         weight_A_thermal, weight_A_solid)
+                         weight_A_thermal, weight_A_solid, weight_A_storage)
     !! OK! We need to figure out what algorithm to use when and where.
     type(state_type), dimension(:), intent(inout) :: states_old, states_new
     !! Map from new nodes to old elements
@@ -77,6 +78,7 @@ contains
     real, dimension(:), optional, intent(in) :: weight_A_total
     real, dimension(:), optional, intent(in) :: weight_A_thermal
     real, dimension(:), optional, intent(in) :: weight_A_solid
+    real, dimension(:), optional, intent(in) :: weight_A_storage
 
     ! The fields organised by mesh:
     type(state_type), dimension(:), allocatable :: meshes_old, meshes_new
@@ -95,7 +97,7 @@ contains
     type(tensor_field), pointer :: field_t, p_field_t
     integer :: field
 
-    character(len=255), dimension(8), parameter :: algorithms = (/&
+    character(len=255), dimension(9), parameter :: algorithms = (/&
                        & "consistent_interpolation       ", &
                        & "pseudo_consistent_interpolation", &
                        & "interpolation_galerkin         ", &
@@ -103,6 +105,7 @@ contains
                        & "interpolation_galerkin_wtotal  ", &
                        & "interpolation_galerkin_wthermal", &
                        & "interpolation_galerkin_wsolid  ", &
+                       & "interpolation_galerkin_wstorage", &
                        & "grandy_interpolation           " /)
     integer :: alg_cnt, alg
 
@@ -619,6 +622,49 @@ contains
             call deallocate(alg_old(mesh))
             call deallocate(alg_new(mesh))
           end do
+        case("interpolation_galerkin_wstorage")
+          ! Pressure of a porous medium, weighted with the storage
+          if(.not. allocated(map_BA)) then
+            allocate(map_BA(ele_count(new_pos)))
+            map_BA = intersection_finder(new_pos, old_pos)
+          end if
+
+          do mesh = 1, mesh_cnt
+            call get_option("/geometry/mesh[" // int2str(mesh - 1) // "]/name", mesh_name)
+            old_mesh => extract_mesh(states_old(1), trim(mesh_name))
+            new_mesh => extract_mesh(states_new(1), trim(mesh_name))
+            old_pos = extract_vector_field(meshes_old(mesh), "Coordinate")
+            new_pos = extract_vector_field(meshes_new(mesh), "Coordinate")
+
+            call insert(alg_old(mesh), old_mesh, "Mesh")
+            call insert(alg_new(mesh), new_mesh, "Mesh")
+            call insert(alg_old(mesh), old_pos, "Coordinate")
+            call insert(alg_new(mesh), new_pos, "Coordinate")
+          end do
+
+          call collect_fields_to_interpolate(interpolate_field_galerkin_weighted_storage, meshes_new, meshes_old, alg_new, alg_old)
+
+          no_fields = 0
+          do mesh = 1, mesh_cnt
+            no_fields = no_fields + field_count(alg_old(mesh))
+          end do
+          if(no_fields > mesh_cnt) then ! there will always be a Coordinate per mesh
+            assert(allocated(map_BA))
+            if(.not. weight_supplied(weight_A_storage)) then
+              FLExit("The Pressure asked for the storage weighted projection but no storage weight reached interpolate")
+            end if
+            if(size(weight_A_storage) /= ele_count(old_pos)) then
+              ewrite(-1,*) "size(weight_A_storage) = ", size(weight_A_storage), &
+                & " ele_count(old_pos) = ", ele_count(old_pos)
+              FLExit("The storage weight must carry one value per old element")
+            end if
+            call interpolation_galerkin(alg_old, alg_new, map_BA = map_BA, weight_A = weight_A_storage)
+          end if
+
+          do mesh=1,mesh_cnt
+            call deallocate(alg_old(mesh))
+            call deallocate(alg_new(mesh))
+          end do
         case("grandy_interpolation")
           if(.not. allocated(map_BA)) then
             allocate(map_BA(ele_count(new_pos)))
@@ -773,7 +819,8 @@ contains
       & .and. .not. interpolate_field_galerkin_weighted(option_path) &
       & .and. .not. interpolate_field_galerkin_weighted_total(option_path) &
       & .and. .not. interpolate_field_galerkin_weighted_thermal(option_path) &
-      & .and. .not. interpolate_field_galerkin_weighted_solid(option_path)
+      & .and. .not. interpolate_field_galerkin_weighted_solid(option_path) &
+      & .and. .not. interpolate_field_galerkin_weighted_storage(option_path)
 
   end function interpolate_field_galerkin_projection
 
@@ -1084,6 +1131,154 @@ contains
 
   end function interpolate_field_galerkin_weighted_solid
 
+  function storage_projection_active() result(active)
+    !!< True when the Pressure is projected with the storage weight: one compressible reservoir phase,
+    !!< or incompressible reservoir phases with rock compressibility. Not with Boussinesq.
+    logical :: active
+    active = .false.
+    if(have_option("/numerical_methods/disable_all_conservative_adaptivity")) return
+    if(have_option("/numerical_methods/disable_pressure_conservative_adaptivity")) return
+    if(.not. have_option("/porous_media/scalar_field::Porosity")) return
+    if(storage_fluid_part_carried()) then
+      active = .true.
+      return
+    end if
+    if(.not. have_option("/porous_media/porous_properties/scalar_field::porous_compressibility")) return
+    if(.not. reservoir_phases_incompressible()) return
+    active = .true.
+  end function storage_projection_active
+
+  function storage_fluid_part_carried() result(carried)
+    !!< True when IC-FERST carries drho/dp across the adapt (see populate_multi_state)
+    logical :: carried
+    carried = have_option("/material_phase[0]/scalar_field::Fluid_storage_derivative/prescribed")
+  end function storage_fluid_part_carried
+
+  function reservoir_phases_incompressible() result(incompressible)
+    !!< True when every phase of the first pressure block has an incompressible density
+    logical :: incompressible
+
+    integer :: i, nphase, npres
+
+    incompressible = .false.
+    nphase = option_count("/material_phase")
+    npres = option_count("/material_phase/scalar_field::Pressure/prognostic")
+    if(nphase <= 0 .or. npres <= 0) return
+    do i = 0, nphase - 1
+      if((i * npres) / nphase /= 0) cycle
+      if(.not. have_option("/material_phase[" // int2str(i) // &
+        & "]/phase_properties/Density/incompressible")) return
+    end do
+    incompressible = .true.
+  end function reservoir_phases_incompressible
+
+  function interpolate_field_galerkin_weighted_storage(option_path) result(interpolate)
+    !!< Selects the Pressure of the reservoir block for the storage weighted projection,
+    !!< which keeps the fluid held in the pores across a mesh adapt
+    character(len = *), intent(in) :: option_path
+
+    logical :: interpolate
+
+    character(len = OPTION_PATH_LEN) :: base_path
+    character(len = FIELD_NAME_LEN) :: field_name
+    integer :: stat
+
+    interpolate = .false.
+    if(len_trim(option_path) == 0) return
+    if(.not. storage_projection_active()) return
+
+    base_path = trim(complete_field_path(option_path, stat = stat))
+
+    if(.not. have_option(trim(base_path) // "/galerkin_projection/continuous")) return
+    if(have_option(trim(base_path) // "/galerkin_projection/supermesh_free")) return
+
+    ! Not the well phases
+    if(.not. field_phase_in_first_pressure_block(option_path)) return
+
+    field_name = field_name_from_option_path(option_path)
+    interpolate = trim(field_name) == "Pressure"
+
+  end function interpolate_field_galerkin_weighted_storage
+
+  subroutine capture_storage_projection_weight(states, weight)
+    !!< Storage weight of the Pressure per old element: phi*c_r for incompressible fluids,
+    !!< phi*(drho/dp + c_r*rho) for one compressible phase. Zero length when not in use.
+    type(state_type), dimension(:), intent(in) :: states
+    real, dimension(:), allocatable, intent(inout) :: weight
+
+    type(scalar_field), pointer :: porosity, compressibility, drhodp, density
+    integer :: ele
+    real :: phi, weight_max
+    logical :: fluid_part, rock_part
+    logical, save :: announced = .false.
+
+    if(allocated(weight)) deallocate(weight)
+    allocate(weight(0))
+    if(.not. storage_projection_active()) return
+    if(.not. has_scalar_field(states(1), "Porosity")) return
+
+    fluid_part = storage_fluid_part_carried()
+    rock_part = has_scalar_field(states(1), "porous_compressibility")
+    if(.not. fluid_part .and. .not. rock_part) then
+      FLExit("The storage projection weight needs the field porous_compressibility in the first state")
+    end if
+
+    porosity => extract_scalar_field(states(1), "Porosity")
+    if(rock_part) compressibility => extract_scalar_field(states(1), "porous_compressibility")
+
+    deallocate(weight)
+    allocate(weight(ele_count(porosity)))
+
+    if(fluid_part) then
+      if(.not. has_scalar_field(states(1), "Fluid_storage_derivative")) then
+        FLExit("The storage projection weight needs the field Fluid_storage_derivative of the first phase")
+      end if
+      if(.not. has_scalar_field(states(1), "Fluid_storage_density")) then
+        FLExit("The storage projection weight needs the field Fluid_storage_density of the first phase")
+      end if
+      drhodp => extract_scalar_field(states(1), "Fluid_storage_derivative")
+      density => extract_scalar_field(states(1), "Fluid_storage_density")
+      if(ele_count(drhodp) /= ele_count(porosity) .or. ele_count(density) /= ele_count(porosity)) then
+        FLExit("The storage projection weight needs its fields on meshes with the same elements")
+      end if
+      do ele = 1, ele_count(porosity)
+        phi = element_mean(porosity, ele)
+        weight(ele) = phi * max(element_mean(drhodp, ele), 0.0)
+        if(rock_part) then
+          weight(ele) = weight(ele) + phi * element_mean(compressibility, ele) * &
+            & max(element_mean(density, ele), 0.0)
+        end if
+      end do
+    else
+      do ele = 1, ele_count(porosity)
+        weight(ele) = element_mean(porosity, ele) * element_mean(compressibility, ele)
+      end do
+    end if
+
+    ! Keep the weight positive. Uniform if nothing is stored.
+    weight_max = 0.0
+    if(size(weight) > 0) weight_max = maxval(weight)
+    if(weight_max > 0.0) then
+      do ele = 1, size(weight)
+        weight(ele) = max(weight(ele), 1.0e-30, 1.0e-10 * weight_max)
+      end do
+    else
+      weight = 1.0
+    end if
+
+    ewrite(2, *) "Captured storage projection weight, elements: ", size(weight), &
+                 " range: ", minval(weight), maxval(weight)
+    if(.not. announced) then
+      if(fluid_part) then
+        ewrite(1, *) "Mesh adapts carry the Pressure with the storage weight ", &
+                     "(porosity x (drho/dp + rock compressibility x density))"
+      else
+        ewrite(1, *) "Mesh adapts carry the Pressure with the storage weight (porosity x rock compressibility)"
+      end if
+      announced = .true.
+    end if
+
+  end subroutine capture_storage_projection_weight
 
   function phase_density_projection_safe() result(safe)
     !!< True when the phase density is constant: incompressible or Boussinesq.
